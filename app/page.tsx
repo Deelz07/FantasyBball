@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useState } from "react";
 
 import { Results } from "@/components/Results";
 import { RosterEditor } from "@/components/RosterEditor";
+import { SiteNav } from "@/components/SiteNav";
 import { WeekScore } from "@/components/WeekScore";
 import {
   applyCatalog,
@@ -351,6 +352,7 @@ export default function Home() {
 
   return (
     <main>
+      <SiteNav current="week" />
       <header className="hero">
         <div className="hero-mark" aria-hidden="true">
           5
@@ -418,7 +420,7 @@ export default function Home() {
             disabled={scoring || loading}
             onClick={showWeekScore}
           >
-            {scoring ? "Scoring the week…" : "Week score from averages"}
+            {scoring ? "Scoring the week…" : "Week score from season and last 30"}
           </button>
           <button className="secondary-button action-secondary" type="submit" disabled={loading || scoring}>
             {loading ? "Optimizing your week…" : "Optimize streams"}

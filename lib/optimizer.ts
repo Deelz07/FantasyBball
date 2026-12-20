@@ -16,6 +16,14 @@ export interface RosterPlayer {
   ir?: boolean;
   avgPoints: number | null;
   positions: PlayerPosition[];
+  percentOwned?: number | null;
+  percentStarted?: number | null;
+  recentAverage?: number | null;
+  last30Average?: number | null;
+  rosAverage?: number | null;
+  draftRound?: number | null;
+  overallPick?: number | null;
+  auctionPrice?: number | null;
 }
 
 export interface FreeAgent {

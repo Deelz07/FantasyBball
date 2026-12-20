@@ -4,43 +4,11 @@ import {
   type PlayerPosition,
   type RosterPlayer,
 } from "./optimizer";
-import { normalizeEspnAbbreviation, type TeamCode } from "./teams";
+import { teamCodeFromProId } from "./pro-teams";
+import type { TeamCode } from "./teams";
 
 const BENCH_SLOT = 12;
 const IR_SLOT = 13;
-
-const PRO_TEAM_BY_ID: Record<number, string> = {
-  1: "ATL",
-  2: "BOS",
-  3: "NOP",
-  4: "CHI",
-  5: "CLE",
-  6: "DAL",
-  7: "DEN",
-  8: "DET",
-  9: "GSW",
-  10: "HOU",
-  11: "IND",
-  12: "LAC",
-  13: "LAL",
-  14: "MIA",
-  15: "MIL",
-  16: "MIN",
-  17: "BKN",
-  18: "NYK",
-  19: "ORL",
-  20: "PHL",
-  21: "PHO",
-  22: "POR",
-  23: "SAC",
-  24: "SAS",
-  25: "OKC",
-  26: "UTA",
-  27: "WAS",
-  28: "TOR",
-  29: "MEM",
-  30: "CHA",
-};
 
 const SLOT_POSITION: Record<number, PlayerPosition> = {
   0: "PG",
@@ -53,7 +21,13 @@ const SLOT_POSITION: Record<number, PlayerPosition> = {
 interface EspnStatSplit {
   id?: string;
   seasonId?: number;
+  statSourceId?: number;
   appliedAverage?: number;
+}
+
+interface EspnOwnership {
+  percentOwned?: number;
+  percentStarted?: number;
 }
 
 interface EspnPlayerNode {
@@ -64,6 +38,7 @@ interface EspnPlayerNode {
   eligibleSlots?: number[];
   injuryStatus?: string;
   injured?: boolean;
+  ownership?: EspnOwnership;
   stats?: EspnStatSplit[];
 }
 
@@ -81,6 +56,11 @@ export interface CatalogPlayer {
   avgPoints: number;
   available: boolean;
   positions: PlayerPosition[];
+  percentOwned?: number | null;
+  percentStarted?: number | null;
+  recentAverage?: number | null;
+  last30Average?: number | null;
+  rosAverage?: number | null;
 }
 
 export interface FantasyTeam {
@@ -96,11 +76,6 @@ export interface LeagueSnapshot {
   teams: FantasyTeam[];
   catalog: CatalogPlayer[];
   freeAgents: FreeAgent[];
-}
-
-function teamFromProId(proTeamId: number | undefined): TeamCode | null {
-  if (proTeamId == null) return null;
-  return normalizeEspnAbbreviation(PRO_TEAM_BY_ID[proTeamId] ?? "");
 }
 
 function positionsFrom(player: EspnPlayerNode): PlayerPosition[] {
@@ -128,6 +103,32 @@ function seasonAverage(stats: EspnStatSplit[] | undefined, year: number): number
   return typeof average === "number" && Number.isFinite(average) ? average : 0;
 }
 
+function recentAverage(stats: EspnStatSplit[] | undefined, year: number): number | null {
+  return splitAverage(stats, year, `02${year}`, 0);
+}
+
+function splitAverage(
+  stats: EspnStatSplit[] | undefined,
+  year: number,
+  id: string,
+  source: number,
+): number | null {
+  const split = stats?.find(
+    (item) =>
+      item.id === id &&
+      item.seasonId === year &&
+      (item.statSourceId ?? 0) === source,
+  );
+  const average = split?.appliedAverage;
+  if (typeof average !== "number" || !Number.isFinite(average) || average <= 0) return null;
+  return Math.round(average * 100) / 100;
+}
+
+function ownedPercent(value: number | undefined): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  return Math.round(value * 10) / 10;
+}
+
 function playerNode(entry: EspnPoolEntry): EspnPlayerNode | null {
   return entry.player ?? entry.playerPoolEntry?.player ?? null;
 }
@@ -137,7 +138,7 @@ function catalogPlayer(
   year: number,
 ): CatalogPlayer | null {
   const player = playerNode(entry);
-  const team = teamFromProId(player?.proTeamId);
+  const team = teamCodeFromProId(player?.proTeamId);
   const name = player?.fullName?.trim();
   if (!player?.id || !name || !team) return null;
   const average = Math.round(seasonAverage(player.stats, year) * 100) / 100;
@@ -148,6 +149,11 @@ function catalogPlayer(
     avgPoints: average,
     available: isAvailable(player.injuryStatus, player.injured),
     positions: positionsFrom(player),
+    percentOwned: ownedPercent(player.ownership?.percentOwned),
+    percentStarted: ownedPercent(player.ownership?.percentStarted),
+    recentAverage: recentAverage(player.stats, year),
+    last30Average: splitAverage(player.stats, year, `03${year}`, 0),
+    rosAverage: splitAverage(player.stats, year, `10${year}`, 1),
   };
 }
 
@@ -267,6 +273,56 @@ export function applyCatalog(
       available: match.available,
     };
   });
+}
+
+export interface DraftPick {
+  playerId: string;
+  round: number;
+  overall: number;
+  bid: number;
+}
+
+export function parseDraftPicks(payload: unknown): DraftPick[] {
+  const picks = (payload as { draftDetail?: { picks?: Array<{
+    playerId?: number;
+    roundId?: number;
+    overallPickNumber?: number;
+    bidAmount?: number;
+  }> } }).draftDetail?.picks;
+  if (!Array.isArray(picks)) return [];
+  return picks.flatMap((pick) => {
+    if (pick.playerId == null || pick.roundId == null || pick.overallPickNumber == null) {
+      return [];
+    }
+    return [
+      {
+        playerId: String(pick.playerId),
+        round: pick.roundId,
+        overall: pick.overallPickNumber,
+        bid: typeof pick.bidAmount === "number" ? pick.bidAmount : 0,
+      },
+    ];
+  });
+}
+
+export function withDraftPicks(
+  teams: FantasyTeam[],
+  picks: DraftPick[],
+): FantasyTeam[] {
+  const byPlayer = new Map(picks.map((pick) => [pick.playerId, pick]));
+  return teams.map((team) => ({
+    ...team,
+    roster: team.roster.map((player) => {
+      const pick = byPlayer.get(player.id);
+      if (!pick) return player;
+      return {
+        ...player,
+        draftRound: pick.round,
+        overallPick: pick.overall,
+        auctionPrice: pick.bid > 0 ? pick.bid : null,
+      };
+    }),
+  }));
 }
 
 function findByName(

@@ -156,4 +156,33 @@ describe("rankTeamsByWeeklyAverage", () => {
       gamesWithoutIr: 1,
     });
   });
+
+  it("ranks the last 30 separately and can count a different top ten", () => {
+    const ranking = rankTeamsByWeeklyAverage(
+      [
+        {
+          id: "season",
+          name: "Season",
+          yours: false,
+          roster: [{ ...player("hot-season", "Veteran", "ATL", 30), last30Average: 8 }],
+        },
+        {
+          id: "recent",
+          name: "Recent",
+          yours: true,
+          roster: [{ ...player("hot-recent", "Surge", "BOS", 12), last30Average: 28 }],
+        },
+      ],
+      dates,
+      opponents({
+        ATL: ["MIA", null, null],
+        BOS: ["NYK", null, null],
+      }),
+    );
+
+    expect(ranking.map((team) => [team.name, team.total, team.seasonRank, team.last30Total, team.last30Rank])).toEqual([
+      ["Season", 30, 1, 8, 2],
+      ["Recent", 12, 2, 28, 1],
+    ]);
+  });
 });

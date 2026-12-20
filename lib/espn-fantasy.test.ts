@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { applyCatalog, parseLeagueSnapshot } from "./espn-fantasy";
+import { applyCatalog, parseDraftPicks, parseLeagueSnapshot, withDraftPicks } from "./espn-fantasy";
 import type { RosterPlayer } from "./optimizer";
 
 const swid = "{OWNER}";
@@ -140,6 +140,65 @@ describe("parseLeagueSnapshot", () => {
     ]);
     expect(snapshot.freeAgents.map((player) => player.name)).toEqual(["Available"]);
     expect(snapshot.freeAgents[0]).toMatchObject({ team: "PHX", avgPoints: 18 });
+  });
+});
+
+describe("market and draft", () => {
+  it("reads recent form, the rest-of-season projection, ownership, and the draft slot", () => {
+    const snapshot = parseLeagueSnapshot(
+      {
+        teams: [
+          {
+            id: 8,
+            name: "My Team",
+            owners: [swid],
+            roster: {
+              entries: [
+                {
+                  lineupSlotId: 0,
+                  playerPoolEntry: {
+                    player: {
+                      id: 1,
+                      fullName: "Starter",
+                      proTeamId: 2,
+                      eligibleSlots: [0],
+                      injuryStatus: "ACTIVE",
+                      ownership: { percentOwned: 99.88, percentStarted: 80.14 },
+                      stats: [
+                        ...stat(40),
+                        { id: "022027", seasonId: 2027, statSourceId: 0, appliedAverage: 33.333 },
+                        { id: "032027", seasonId: 2027, statSourceId: 0, appliedAverage: 36.666 },
+                        { id: "102027", seasonId: 2027, statSourceId: 1, appliedAverage: 44.444 },
+                        { id: "102026", seasonId: 2026, statSourceId: 1, appliedAverage: 10 },
+                      ],
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+      { players: [] },
+      swid,
+      2027,
+    );
+    const picks = parseDraftPicks({
+      draftDetail: {
+        picks: [{ playerId: 1, roundId: 2, overallPickNumber: 14, bidAmount: 0 }],
+      },
+    });
+
+    expect(withDraftPicks(snapshot.teams, picks)[0].roster[0]).toMatchObject({
+      recentAverage: 33.33,
+      last30Average: 36.67,
+      rosAverage: 44.44,
+      percentOwned: 99.9,
+      percentStarted: 80.1,
+      draftRound: 2,
+      overallPick: 14,
+      auctionPrice: null,
+    });
   });
 });
 

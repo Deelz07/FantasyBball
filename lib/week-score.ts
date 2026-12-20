@@ -1,6 +1,8 @@
 import { DAILY_CAP, type RosterPlayer } from "./optimizer";
 import type { TeamCode } from "./teams";
 
+export type WeekEstimator = "season" | "last30";
+
 export interface PlayerWeekScore {
   id: string;
   name: string;
@@ -33,17 +35,29 @@ export interface TeamWeekScore {
   games: number;
   totalWithoutIr: number;
   gamesWithoutIr: number;
+  seasonRank: number;
+  last30Total: number;
+  last30WithoutIr: number;
+  last30Rank: number;
   score: WeekAverageScore;
+  last30: WeekAverageScore;
 }
 
 function roundPoints(value: number): number {
   return Math.round(value * 10) / 10;
 }
 
+function rateFor(player: RosterPlayer, estimator: WeekEstimator): number | null {
+  const value = estimator === "last30" ? player.last30Average : player.avgPoints;
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return null;
+  return value;
+}
+
 export function weeklyAverageScore(
   roster: RosterPlayer[],
   dates: string[],
   opponents: Record<TeamCode, (TeamCode | null)[]>,
+  estimator: WeekEstimator = "season",
 ): WeekAverageScore {
   const scheduled = new Map<string, number>();
   const counted = new Map<string, number>();
@@ -53,10 +67,9 @@ export function weeklyAverageScore(
     const playing = roster.flatMap((player) => {
       if (!opponents[player.team]?.[day]) return [];
       scheduled.set(player.id, (scheduled.get(player.id) ?? 0) + 1);
-      if (!player.available || player.avgPoints == null || player.avgPoints <= 0) {
-        return [];
-      }
-      return [{ id: player.id, name: player.name, score: player.avgPoints }];
+      const rate = rateFor(player, estimator);
+      if (!player.available || rate == null) return [];
+      return [{ id: player.id, name: player.name, score: rate }];
     });
     const active = [...playing].sort(
       (a, b) => b.score - a.score || a.name.localeCompare(b.name),
@@ -78,12 +91,12 @@ export function weeklyAverageScore(
         id: player.id,
         name: player.name,
         team: player.team,
-        avgPoints: player.avgPoints,
+        avgPoints: rateFor(player, estimator),
         available: player.available,
         ir: player.ir === true,
         games: scheduled.get(player.id) ?? 0,
         countedGames,
-        expected: roundPoints(countedGames * (player.avgPoints ?? 0)),
+        expected: roundPoints(countedGames * (rateFor(player, estimator) ?? 0)),
       };
     })
     .sort(
@@ -107,29 +120,44 @@ export function rankTeamsByWeeklyAverage(
   dates: string[],
   opponents: Record<TeamCode, (TeamCode | null)[]>,
 ): TeamWeekScore[] {
-  return teams
-    .map((team) => {
-      const score = weeklyAverageScore(team.roster, dates, opponents);
-      const withoutIr = weeklyAverageScore(
-        team.roster.filter((player) => !player.ir),
-        dates,
-        opponents,
+  const scored = teams.map((team) => {
+    const score = weeklyAverageScore(team.roster, dates, opponents, "season");
+    const last30 = weeklyAverageScore(team.roster, dates, opponents, "last30");
+    const active = team.roster.filter((player) => !player.ir);
+    const withoutIr = weeklyAverageScore(active, dates, opponents, "season");
+    const last30WithoutIr = weeklyAverageScore(active, dates, opponents, "last30");
+    const gamesFor = (value: WeekAverageScore) =>
+      value.players.reduce(
+        (total, player) => total + (player.available ? player.games : 0),
+        0,
       );
-      const gamesFor = (value: WeekAverageScore) =>
-        value.players.reduce(
-          (total, player) => total + (player.available ? player.games : 0),
-          0,
-        );
-      return {
-        id: team.id,
-        name: team.name,
-        yours: team.yours,
-        total: score.total,
-        games: gamesFor(score),
-        totalWithoutIr: withoutIr.total,
-        gamesWithoutIr: gamesFor(withoutIr),
-        score,
-      };
-    })
-    .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
+    return {
+      id: team.id,
+      name: team.name,
+      yours: team.yours,
+      total: score.total,
+      games: gamesFor(score),
+      totalWithoutIr: withoutIr.total,
+      gamesWithoutIr: gamesFor(withoutIr),
+      seasonRank: 0,
+      last30Total: last30.total,
+      last30WithoutIr: last30WithoutIr.total,
+      last30Rank: 0,
+      score,
+      last30,
+    };
+  });
+  const seasonOrder = [...scored].sort(
+    (a, b) => b.total - a.total || a.name.localeCompare(b.name),
+  );
+  const last30Order = [...scored].sort(
+    (a, b) => b.last30Total - a.last30Total || a.name.localeCompare(b.name),
+  );
+  seasonOrder.forEach((team, index) => {
+    team.seasonRank = index + 1;
+  });
+  last30Order.forEach((team, index) => {
+    team.last30Rank = index + 1;
+  });
+  return seasonOrder;
 }
